@@ -474,10 +474,19 @@ func (tc *TelegramClient) fillUserLocalMeta(ctx context.Context, info *bridgev2.
 	info.UserLocal = &bridgev2.UserLocalPortalInfo{
 		MutedUntil: tc.getMutedUntil(ctx, scope, dialog.GetNotifySettings(), nil),
 	}
+	if folderDialog, ok := dialog.(interface{ GetFolderID() (int, bool) }); ok {
+		if folderID, _ := folderDialog.GetFolderID(); folderID == archiveFolderID {
+			info.UserLocal.Tag = ptr.Ptr(event.RoomTagLowPriority)
+			return
+		}
+	}
 	if dialog.GetPinned() {
 		info.UserLocal.Tag = ptr.Ptr(event.RoomTagFavourite)
 	}
 }
+
+// The ID of the "Archived chats" folder on Telegram.
+const archiveFolderID = 1
 
 type realFullChat interface {
 	GetAvailableReactions() (value tg.ChatReactionsClass, ok bool)
