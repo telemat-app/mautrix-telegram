@@ -174,6 +174,32 @@ func hasGuestchatViaFrom(msg *tg.Message) bool {
 	return ok
 }
 
+func (tc *TelegramClient) getPerMessageProfile(ctx context.Context, portal *bridgev2.Portal, msg *tg.Message) (*event.BeeperPerMessageProfile, error) {
+	if peerType, _, _, err := ids.ParsePortalID(portal.ID); err != nil {
+		return nil, fmt.Errorf("failed to parse portal ID: %w", err)
+	} else if (peerType != ids.PeerTypeChannel || portal.Metadata.(*PortalMetadata).IsSuperGroup) && !hasGuestchatViaFrom(msg) {
+		return nil, nil
+	}
+	var sender *networkid.UserID
+	if msg.Out {
+		sender = &tc.userID
+	} else if fromID, ok := msg.GetFromID(); ok {
+		sender = ptr.Ptr(tc.getPeerSender(fromID).Sender)
+	}
+	if sender == nil {
+		return nil, nil
+	}
+	ghost, err := portal.Bridge.GetGhostByID(ctx, *sender)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get ghost for per message profile: %w", err)
+	}
+	return &event.BeeperPerMessageProfile{
+		ID:          string(ghost.ID),
+		Displayname: ghost.Name,
+		AvatarURL:   &ghost.AvatarMXC,
+	}, nil
+}
+
 func (tc *TelegramClient) convertToMatrix(
 	ctx context.Context,
 	portal *bridgev2.Portal,
@@ -187,27 +213,9 @@ func (tc *TelegramClient) convertToMatrix(
 		return nil, fmt.Errorf("telegram client is nil, we are likely logged out")
 	}
 
-	var perMessageProfile *event.BeeperPerMessageProfile
-	if peerType, _, _, err := ids.ParsePortalID(portal.ID); err != nil {
-		return nil, fmt.Errorf("failed to parse portal ID: %w", err)
-	} else if (peerType == ids.PeerTypeChannel && !portal.Metadata.(*PortalMetadata).IsSuperGroup) || hasGuestchatViaFrom(msg) {
-		var sender *networkid.UserID
-		if msg.Out {
-			sender = &tc.userID
-		} else if fromID, ok := msg.GetFromID(); ok {
-			sender = ptr.Ptr(tc.getPeerSender(fromID).Sender)
-		}
-		if sender != nil {
-			ghost, err := portal.Bridge.GetGhostByID(ctx, *sender)
-			if err != nil {
-				return nil, fmt.Errorf("failed to get ghost for per message profile: %w", err)
-			}
-			perMessageProfile = &event.BeeperPerMessageProfile{
-				ID:          string(ghost.ID),
-				Displayname: ghost.Name,
-				AvatarURL:   &ghost.AvatarMXC,
-			}
-		}
+	perMessageProfile, err := tc.getPerMessageProfile(ctx, portal, msg)
+	if err != nil {
+		return nil, err
 	}
 
 	cm = &bridgev2.ConvertedMessage{}
@@ -535,7 +543,7 @@ func (tc *TelegramClient) finalizeConvertedMessage(
 				if peerID, present := replyTo.GetReplyToPeerID(); present {
 					cm.ReplyTo.MessageID = ids.MakeMessageID(peerID, replyTo.ReplyToMsgID)
 				} else {
-					cm.ReplyTo.MessageID = ids.MakeMessageID(portal.PortalKey, replyTo.ReplyToMsgID)
+					cm.ReplyTo.MessageID = tc.resolveAlbumMessageID(ctx, portal.PortalKey, replyTo.ReplyToMsgID)
 				}
 			}
 			_, isUser := msg.GetPeerID().(*tg.PeerUser)

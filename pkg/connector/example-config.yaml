@@ -132,6 +132,10 @@ disable_view_once: false
 # Should video URL previews be bridged as m.video messages to Matrix?
 # By default, video URL previews will not be bridged.
 video_url_preview_as_file: false
+# Should Telegram albums be bridged to Matrix as one gallery message (MSC4274)
+# instead of one message per item? Only some clients can show galleries
+# (e.g. Element X), so this is disabled by default.
+albums_as_galleries: false
 # Should communities on Telegram be bridged as Matrix spaces?
 bridge_communities: true
 # Should polls be sent using unstable MSC3381 event types?

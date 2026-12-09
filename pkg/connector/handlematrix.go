@@ -976,6 +976,15 @@ func (tc *TelegramClient) HandleMatrixEdit(ctx context.Context, msg *bridgev2.Ma
 	return nil
 }
 
+// messageIDsToDelete returns the Telegram messages to delete when a Matrix message
+// is redacted: all messages of the album for a gallery, otherwise just the one.
+func messageIDsToDelete(dbMsg *database.Message, messageID int) []int {
+	if metadata, ok := dbMsg.Metadata.(*MessageMetadata); ok && len(metadata.AlbumMessageIDs) > 0 {
+		return metadata.AlbumMessageIDs
+	}
+	return []int{messageID}
+}
+
 func (tc *TelegramClient) HandleMatrixMessageRemove(ctx context.Context, msg *bridgev2.MatrixMessageRemove) error {
 	if msg.Portal.RoomType == database.RoomTypeSpace {
 		return errSpacePortal
@@ -995,13 +1004,13 @@ func (tc *TelegramClient) HandleMatrixMessageRemove(ctx context.Context, msg *br
 				ChannelID:  ch.ChannelID,
 				AccessHash: ch.AccessHash,
 			},
-			ID: []int{messageID},
+			ID: messageIDsToDelete(dbMsg, messageID),
 		})
 		return tc.humaniseSendError(err)
 	} else {
 		_, err = tc.client.API().MessagesDeleteMessages(ctx, &tg.MessagesDeleteMessagesRequest{
 			Revoke: true,
-			ID:     []int{messageID},
+			ID:     messageIDsToDelete(dbMsg, messageID),
 		})
 		return tc.humaniseSendError(err)
 	}

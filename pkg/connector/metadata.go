@@ -119,6 +119,11 @@ type MessageMetadata struct {
 	ContentHash []byte                        `json:"content_hash,omitempty"`
 	ContentURI  id.ContentURIString           `json:"content_uri,omitempty"`
 	Poll        *PollMetadata                 `json:"poll,omitempty"`
+
+	// Set on a gallery made from a Telegram album: the IDs of all the album's
+	// messages and a content hash for each of them, in the same order.
+	AlbumMessageIDs []int    `json:"album_message_ids,omitempty"`
+	AlbumItemHashes [][]byte `json:"album_item_hashes,omitempty"`
 }
 
 type PollMetadata struct {

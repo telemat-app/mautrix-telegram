@@ -308,7 +308,8 @@ func (tc *TelegramClient) FetchMessages(ctx context.Context, fetchParams bridgev
 	}
 
 	var backfillMessages []*bridgev2.BackfillMessage
-	for _, msg := range messages {
+	for i := 0; i < len(messages); i++ {
+		msg := messages[i]
 		log := log.With().Int("message_id", msg.GetID()).Logger()
 		ctx := log.WithContext(ctx)
 		if fetchParams.Forward && msg.GetID() <= minID {
@@ -321,6 +322,21 @@ func (tc *TelegramClient) FetchMessages(ctx context.Context, fetchParams bridgev
 			// recent than the anchor message, skip it.
 			log.Debug().Int("offset_id", origOffsetID).Msg("skipping message past anchor message")
 			continue
+		}
+
+		var album []*tg.Message
+		if tc.main.Config.AlbumsAsGalleries {
+			run := takeAlbum(messages, i)
+			album = slices.DeleteFunc(slices.Clone(run), func(m *tg.Message) bool {
+				return fetchParams.Forward && m.ID <= minID
+			})
+			i += max(len(run)-1, 0)
+			if len(album) > 1 {
+				// Messages are ordered newest first, the gallery is stored under the oldest one
+				msg = album[len(album)-1]
+			} else {
+				album = nil
+			}
 		}
 
 		baseMsg, ok := msg.(baseTGMessage)
@@ -337,7 +353,11 @@ func (tc *TelegramClient) FetchMessages(ctx context.Context, fetchParams bridgev
 		var converted *bridgev2.ConvertedMessage
 		switch message := msg.(type) {
 		case *tg.Message:
-			converted, err = tc.convertToMatrix(ctx, portal, intent, message)
+			if album != nil {
+				converted, err = tc.convertAlbumToMatrix(ctx, portal, intent, album)
+			} else {
+				converted, err = tc.convertToMatrix(ctx, portal, intent, message)
+			}
 		case *tg.MessageService:
 			converted, err = tc.convertServiceToMatrix(ctx, portal, intent, message)
 		default:

@@ -326,32 +326,12 @@ func (tc *TelegramClient) onUpdateNewMessage(ctx context.Context, entities tg.En
 
 		topicID := tc.getTopicID(ctx, msg.PeerID, msg.ReplyTo)
 		portalKey := tc.makePortalKeyFromPeer(msg.PeerID, topicID)
-		msgID := ids.GetMessageIDFromMessage(msg)
-		res := tc.main.Bridge.QueueRemoteEvent(tc.userLogin, &simplevent.Message[*tg.Message]{
-			EventMeta: simplevent.EventMeta{
-				Type: bridgev2.RemoteEventMessage,
-				LogContext: func(c zerolog.Context) zerolog.Context {
-					return c.
-						Int("message_id", msg.GetID()).
-						Str("sender", string(sender.Sender)).
-						Str("sender_login", string(sender.SenderLogin)).
-						Bool("is_from_me", sender.IsFromMe).
-						Stringer("peer_id", msg.PeerID)
-				},
-				Sender:       sender,
-				PortalKey:    portalKey,
-				CreatePortal: true,
-				Timestamp:    time.Unix(int64(msg.Date), 0),
-				StreamOrder:  int64(msg.GetID()),
-			},
-			ID:                 msgID,
-			Data:               msg,
-			ConvertMessageFunc: tc.convertToMatrix,
-		})
-		tc.recentMessageRooms.Push(msgID, portalKey)
-		tc.trackPendingWebPage(msg)
-
-		if err := resultToError(res); err != nil {
+		if buffered, err := tc.bufferAlbumMessage(ctx, portalKey, sender, msg); err != nil {
+			return err
+		} else if buffered {
+			return nil
+		}
+		if err := tc.queueNewMessage(ctx, portalKey, sender, msg); err != nil {
 			return err
 		}
 
@@ -360,8 +340,12 @@ func (tc *TelegramClient) onUpdateNewMessage(ctx context.Context, entities tg.En
 		}
 		return nil
 	case *tg.MessageService:
+		portalKey := tc.makePortalKeyFromPeer(msg.PeerID, tc.getTopicID(ctx, msg.PeerID, msg.ReplyTo))
+		if err := tc.flushPendingAlbum(portalKey, 0); err != nil {
+			return err
+		}
 		err := tc.handleServiceMessage(ctx, msg)
-		tc.recentMessageRooms.Push(ids.GetMessageIDFromMessage(msg), tc.makePortalKeyFromPeer(msg.PeerID, tc.getTopicID(ctx, msg.PeerID, msg.ReplyTo)))
+		tc.recentMessageRooms.Push(ids.GetMessageIDFromMessage(msg), portalKey)
 		return err
 	default:
 		log.Warn().
@@ -369,6 +353,34 @@ func (tc *TelegramClient) onUpdateNewMessage(ctx context.Context, entities tg.En
 			Msg("ignoring unknown message type")
 		return nil
 	}
+}
+
+func (tc *TelegramClient) queueNewMessage(ctx context.Context, portalKey networkid.PortalKey, sender bridgev2.EventSender, msg *tg.Message) error {
+	msgID := ids.GetMessageIDFromMessage(msg)
+	res := tc.main.Bridge.QueueRemoteEvent(tc.userLogin, &simplevent.Message[*tg.Message]{
+		EventMeta: simplevent.EventMeta{
+			Type: bridgev2.RemoteEventMessage,
+			LogContext: func(c zerolog.Context) zerolog.Context {
+				return c.
+					Int("message_id", msg.GetID()).
+					Str("sender", string(sender.Sender)).
+					Str("sender_login", string(sender.SenderLogin)).
+					Bool("is_from_me", sender.IsFromMe).
+					Stringer("peer_id", msg.PeerID)
+			},
+			Sender:       sender,
+			PortalKey:    portalKey,
+			CreatePortal: true,
+			Timestamp:    time.Unix(int64(msg.Date), 0),
+			StreamOrder:  int64(msg.GetID()),
+		},
+		ID:                 msgID,
+		Data:               msg,
+		ConvertMessageFunc: tc.convertToMatrix,
+	})
+	tc.recentMessageRooms.Push(msgID, portalKey)
+	tc.trackPendingWebPage(msg)
+	return resultToError(res)
 }
 
 func (tc *TelegramClient) getTopicID(ctx context.Context, peerID tg.PeerClass, rawReplyTo tg.MessageReplyHeaderClass) int {
@@ -1284,10 +1296,13 @@ func (tc *TelegramClient) queueMessageEdit(ctx context.Context, msg *tg.Message,
 			Timestamp: timestamp,
 		},
 		ID:            ids.GetMessageIDFromMessage(msg),
-		TargetMessage: ids.GetMessageIDFromMessage(msg),
+		TargetMessage: tc.resolveAlbumMessageID(ctx, msg.PeerID, msg.ID),
 		Data:          msg,
 		ConvertEditFunc: func(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, existing []*database.Message, data *tg.Message) (*bridgev2.ConvertedEdit, error) {
 			log := zerolog.Ctx(ctx)
+			if len(existing[0].Metadata.(*MessageMetadata).AlbumMessageIDs) > 0 {
+				return tc.convertAlbumEdit(ctx, portal, intent, existing[0], data)
+			}
 			converted, err := tc.convertToMatrix(ctx, portal, intent, msg)
 			if err != nil {
 				return nil, err

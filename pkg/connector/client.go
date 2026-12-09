@@ -151,6 +151,9 @@ type TelegramClient struct {
 	prevReactionPoll     map[networkid.PortalKey]time.Time
 	prevReactionPollLock sync.Mutex
 
+	albumsLock    sync.Mutex
+	pendingAlbums map[networkid.PortalKey]*pendingAlbum
+
 	stickerPacksByName   map[string]*stickerPackCache
 	stickerPacksByID     map[int64]*stickerPackCache
 	stickerPackCacheLock sync.Mutex
@@ -218,6 +221,7 @@ func NewTelegramClient(ctx context.Context, tc *TelegramConnector, login *bridge
 		stickerPacksByID:   map[int64]*stickerPackCache{},
 
 		recentMessageRooms:    exsync.NewRingBuffer[networkid.MessageID, networkid.PortalKey](32),
+		pendingAlbums:         make(map[networkid.PortalKey]*pendingAlbum),
 		pendingWebPages:       exsync.NewRingBuffer[networkid.MessageID, *tg.Message](32),
 		notifyDefaults:        map[uint32]*tg.PeerNotifySettings{},
 		chatMigrateSender:     exsync.NewMap[int64, bridgev2.EventSender](),
