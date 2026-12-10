@@ -434,9 +434,12 @@ func (tc *TelegramClient) transferMediaToTelegram(ctx context.Context, content *
 	}, nil
 }
 
-// isRoundMessage tells whether a Matrix video is a video message ("circle"), marked with the same
-// info field the bridge sets on Telegram video messages it bridges to Matrix.
+// isRoundMessage tells whether a Matrix video is a video message ("circle"): an MSC4546 circle video,
+// or one marked with the info field the bridge sets on Telegram video messages it bridges to Matrix.
 func isRoundMessage(raw map[string]any) bool {
+	if circle, _ := raw["org.interferolog.circle"].(bool); circle {
+		return true
+	}
 	info, _ := raw["info"].(map[string]any)
 	round, _ := info["fi.mau.telegram.round_message"].(bool)
 	return round

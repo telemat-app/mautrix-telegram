@@ -1013,6 +1013,8 @@ func (tc *TelegramClient) convertMediaRequiringUpload(
 
 				if a.RoundMessage {
 					extraInfo["fi.mau.telegram.round_message"] = a.RoundMessage
+					// MSC4546 circle videos, the same thing for Matrix clients.
+					extra["org.interferolog.circle"] = true
 				}
 			case *tg.DocumentAttributeAudio:
 				if content.MsgType != event.MsgVideo {
