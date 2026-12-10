@@ -1442,10 +1442,29 @@ func (tc *TelegramClient) HandleRoomTag(ctx context.Context, msg *bridgev2.Matri
 		return fmt.Errorf("topics can't be pinned for yourself")
 	}
 
-	_, err = tc.client.API().MessagesToggleDialogPin(ctx, &tg.MessagesToggleDialogPinRequest{
-		Pinned: slices.Contains(maps.Keys(msg.Content.Tags), event.RoomTagFavourite),
-		Peer:   &tg.InputDialogPeer{Peer: inputPeer},
-	})
+	hasTag := func(content *event.TagEventContent, tag event.RoomTag) bool {
+		return content != nil && slices.Contains(maps.Keys(content.Tags), tag)
+	}
+	// Without the previous tags, apply both; otherwise only what changed.
+	pinned := hasTag(msg.Content, event.RoomTagFavourite)
+	if msg.PrevContent == nil || pinned != hasTag(msg.PrevContent, event.RoomTagFavourite) {
+		_, err = tc.client.API().MessagesToggleDialogPin(ctx, &tg.MessagesToggleDialogPinRequest{
+			Pinned: pinned,
+			Peer:   &tg.InputDialogPeer{Peer: inputPeer},
+		})
+		if err != nil {
+			return err
+		}
+	}
+	// Low priority is the Telegram archive.
+	archived := hasTag(msg.Content, event.RoomTagLowPriority)
+	if msg.PrevContent == nil || archived != hasTag(msg.PrevContent, event.RoomTagLowPriority) {
+		folderID := 0
+		if archived {
+			folderID = archiveFolderID
+		}
+		_, err = tc.client.API().FoldersEditPeerFolders(ctx, []tg.InputFolderPeer{{Peer: inputPeer, FolderID: folderID}})
+	}
 	return err
 }
 

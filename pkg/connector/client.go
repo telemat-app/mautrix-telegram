@@ -637,6 +637,7 @@ func (tc *TelegramClient) Connect(ctx context.Context) {
 	tc.clientDone.Clear()
 	tc.clientInitialized.Clear()
 	go tc.runInBackground(ctx)
+	go tc.syncMatrixSettings(ctx)
 }
 
 func (tc *TelegramClient) runInBackground(ctx context.Context) {
