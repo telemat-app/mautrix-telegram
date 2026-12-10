@@ -263,7 +263,7 @@ func gifToWebMParams(emoji bool) []string {
 	}
 }
 
-func (tc *TelegramClient) transferMediaToTelegram(ctx context.Context, content *event.MessageEventContent, sticker, forceRetry, forceDocument bool) (tg.InputMediaClass, error) {
+func (tc *TelegramClient) transferMediaToTelegram(ctx context.Context, content *event.MessageEventContent, sticker, forceRetry, forceDocument, roundMessage bool) (tg.InputMediaClass, error) {
 	var upload tg.InputFileClass
 	info := content.GetInfo()
 	forceFile := !sticker && (forceDocument || content.MsgType == event.MsgFile)
@@ -419,9 +419,10 @@ func (tc *TelegramClient) transferMediaToTelegram(ctx context.Context, content *
 		attributes = append(attributes, audioAttr)
 	} else if content.MsgType == event.MsgVideo {
 		attributes = append(attributes, &tg.DocumentAttributeVideo{
-			Duration: float64(info.Duration) / 1000,
-			W:        info.Width,
-			H:        info.Height,
+			Duration:     float64(info.Duration) / 1000,
+			W:            info.Width,
+			H:            info.Height,
+			RoundMessage: roundMessage,
 		})
 	}
 
@@ -431,6 +432,14 @@ func (tc *TelegramClient) transferMediaToTelegram(ctx context.Context, content *
 		MimeType:   cmp.Or(info.MimeType, "application/octet-stream"),
 		Attributes: attributes,
 	}, nil
+}
+
+// isRoundMessage tells whether a Matrix video is a video message ("circle"), marked with the same
+// info field the bridge sets on Telegram video messages it bridges to Matrix.
+func isRoundMessage(raw map[string]any) bool {
+	info, _ := raw["info"].(map[string]any)
+	round, _ := info["fi.mau.telegram.round_message"].(bool)
+	return round
 }
 
 func (tc *TelegramClient) humaniseSendError(err error) error {
@@ -587,14 +596,14 @@ func (tc *TelegramClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2
 			ReplyTo:  replyTo,
 			RandomID: randomID,
 		}
-		mediaReq.Media, err = tc.transferMediaToTelegram(ctx, msg.Content, true, false, true)
+		mediaReq.Media, err = tc.transferMediaToTelegram(ctx, msg.Content, true, false, true, false)
 		if err != nil {
 			return nil, err
 		}
 		updates, err = tc.client.API().MessagesSendMedia(ctx, mediaReq)
 		if tgerr.Is(err, tg.ErrFileReferenceExpired) {
 			zerolog.Ctx(ctx).Debug().AnErr("send_error", err).Msg("Trying to refetch sticker pack")
-			mediaReq.Media, err = tc.transferMediaToTelegram(ctx, msg.Content, true, true, false)
+			mediaReq.Media, err = tc.transferMediaToTelegram(ctx, msg.Content, true, true, false, false)
 			if err != nil {
 				return nil, err
 			}
@@ -614,7 +623,7 @@ func (tc *TelegramClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2
 		case event.MsgImage, event.MsgFile, event.MsgAudio, event.MsgVideo:
 			var media tg.InputMediaClass
 			forceDocument, _ := msg.Event.Content.Raw["fi.mau.telegram.force_document"].(bool)
-			media, err = tc.transferMediaToTelegram(ctx, msg.Content, false, false, forceDocument)
+			media, err = tc.transferMediaToTelegram(ctx, msg.Content, false, false, forceDocument, isRoundMessage(msg.Event.Content.Raw))
 			if err != nil {
 				return nil, err
 			}
@@ -636,7 +645,7 @@ func (tc *TelegramClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2
 			updates, err = tc.client.API().MessagesSendMedia(ctx, mediaReq)
 			if tgerr.Is(err, tg.ErrImageProcessFailed) && !forceDocument && viewLimitedTTL == 0 && msg.Content.MsgType == event.MsgImage {
 				zerolog.Ctx(ctx).Warn().Err(err).Msg("Telegram failed to process image, retrying as file")
-				mediaReq.Media, err = tc.transferMediaToTelegram(ctx, msg.Content, false, false, true)
+				mediaReq.Media, err = tc.transferMediaToTelegram(ctx, msg.Content, false, false, true, false)
 				if err != nil {
 					return nil, err
 				}
@@ -904,7 +913,7 @@ func (tc *TelegramClient) HandleMatrixEdit(ctx context.Context, msg *bridgev2.Ma
 		} else {
 			log.Info().Msg("media URI changed, re-uploading media")
 			forceDocument, _ := msg.Event.Content.Raw["fi.mau.telegram.force_document"].(bool)
-			req.Media, err = tc.transferMediaToTelegram(ctx, msg.Content, false, false, forceDocument)
+			req.Media, err = tc.transferMediaToTelegram(ctx, msg.Content, false, false, forceDocument, isRoundMessage(msg.Event.Content.Raw))
 			if err != nil {
 				return err
 			}
