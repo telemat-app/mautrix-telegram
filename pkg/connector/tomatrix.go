@@ -416,15 +416,19 @@ func (tc *TelegramClient) convertServiceToMatrix(
 			body.WriteString("Call ")
 		}
 		unknown := false
+		// Telemat's structured call data (telemat-server docs/FORMAT.md), which its apps read instead of the text.
+		state := "ended"
 		switch action.Reason.(type) {
 		case *tg.PhoneCallDiscardReasonMissed:
 			body.WriteString("missed")
+			state = "missed"
 		case *tg.PhoneCallDiscardReasonDisconnect:
 			body.WriteString("disconnected")
 		case *tg.PhoneCallDiscardReasonHangup, nil:
 			body.WriteString("ended")
 		case *tg.PhoneCallDiscardReasonBusy:
 			body.WriteString("rejected")
+			state = "declined"
 		default:
 			unknown = true
 			zerolog.Ctx(ctx).Warn().Stringer("end_reason", action.Reason).Msg("Unknown call end reason")
@@ -437,6 +441,11 @@ func (tc *TelegramClient) convertServiceToMatrix(
 		}
 		if !unknown {
 			cm = wrapTextInConvertedContent(body.String())
+			call := map[string]any{"video": action.Video, "state": state}
+			if action.Duration > 0 {
+				call["duration"] = action.Duration
+			}
+			cm.Parts[0].Extra = map[string]any{"app.telemat.call": call}
 		}
 	case *tg.MessageActionGroupCall:
 		var body string
