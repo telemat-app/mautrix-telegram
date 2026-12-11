@@ -657,6 +657,9 @@ func (tc *TelegramClient) runInBackground(ctx context.Context) {
 			}
 		}
 		tc.clientInitialized.Set()
+		if !tc.metadata.IsBot {
+			go tc.resyncReadState(log.WithContext(tc.clientCtx))
+		}
 		if tc.reactionCapsStale.CompareAndSwap(true, false) {
 			go tc.resendCapabilities(ctx)
 		}
