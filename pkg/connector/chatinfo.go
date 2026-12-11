@@ -24,6 +24,7 @@ import (
 	"iter"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -119,8 +120,24 @@ func (tc *TelegramClient) getDMChatInfo(userID int64) (*bridgev2.ChatInfo, error
 		}
 		chatInfo.Name = ptr.Ptr("Telegram Saved Messages")
 		chatInfo.Topic = ptr.Ptr("Your Telegram cloud storage chat")
+	} else if topic := tc.dmTopic(userID); topic != "" {
+		chatInfo.Topic = &topic
 	}
 	return &chatInfo, nil
+}
+
+// dmTopic is the topic of a private chat with the user: their username and phone number, when known, which clients
+// can open the chat in Telegram with, e.g. "Telegram private chat · @username · +4312345678".
+func (tc *TelegramClient) dmTopic(userID int64) string {
+	ctx := context.TODO()
+	topic := "Telegram private chat"
+	if username, err := tc.main.Store.Username.Get(ctx, ids.PeerTypeUser, userID); err == nil && username != "" {
+		topic += " · @" + username
+	}
+	if phone, err := tc.main.Store.PhoneNumber.GetPhoneNumber(ctx, userID); err == nil && phone != "" {
+		topic += " · +" + strings.TrimPrefix(phone, "+")
+	}
+	return topic
 }
 
 type memberFetchMeta struct {

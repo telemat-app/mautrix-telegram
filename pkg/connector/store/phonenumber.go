@@ -36,7 +36,17 @@ const (
 		ON CONFLICT (phone_number) DO UPDATE SET entity_id=excluded.entity_id
 	`
 	clearPhoneNumberQuery = "DELETE FROM telegram_phone_number WHERE entity_id=$1"
+	getPhoneNumberQuery   = "SELECT phone_number FROM telegram_phone_number WHERE entity_id=$1 LIMIT 1"
 )
+
+// GetPhoneNumber returns the phone number of the user, or "" when it isn't known.
+func (s *PhoneNumberQuery) GetPhoneNumber(ctx context.Context, userID int64) (phoneNumber string, err error) {
+	err = s.db.QueryRow(ctx, getPhoneNumberQuery, userID).Scan(&phoneNumber)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return
+}
 
 func (s *PhoneNumberQuery) GetUserID(ctx context.Context, phoneNumber string) (userID int64, err error) {
 	err = s.db.QueryRow(ctx, getEntityIDForPhoneNumber, phoneNumber).Scan(&userID)
