@@ -661,11 +661,12 @@ func (portal *Portal) sendBatch(ctx context.Context, source *UserLogin, messages
 		zerolog.Ctx(ctx).Debug().Msg("Portal was deleted, not sending backfill messages")
 		return nil
 	}
-	_, err := portal.Bridge.Matrix.BatchSend(ctx, portal.MXID, req, out.Extras)
+	resp, err := portal.Bridge.Matrix.BatchSend(ctx, portal.MXID, req, out.Extras)
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to send backfill messages")
 		return err
 	}
+	out.useRealEventIDs(resp)
 	if portal.backgroundCtx.Err() != nil {
 		zerolog.Ctx(ctx).Debug().Msg("Portal was deleted, not saving backfilled messages")
 		return nil
@@ -787,4 +788,33 @@ func (portal *Portal) sendLegacyBackfill(ctx context.Context, source *UserLogin,
 		}
 	}
 	return nil
+}
+
+// useRealEventIDs keeps the event IDs the homeserver gave the batch's events, for a homeserver that can't use the IDs
+// the bridge generated for them (Telemat: Synapse with telemat-server's batch_send module), in the same order.
+func (out *compileBatchOutput) useRealEventIDs(resp *mautrix.RespBeeperBatchSend) {
+	if resp == nil || len(resp.EventIDs) != len(out.Events) {
+		return
+	}
+	real := make(map[id.EventID]id.EventID, len(out.Events))
+	for i, evt := range out.Events {
+		if evt.ID != "" && resp.EventIDs[i] != "" {
+			real[evt.ID] = resp.EventIDs[i]
+		}
+	}
+	for _, msg := range out.DBMessages {
+		if eventID, ok := real[msg.MXID]; ok {
+			msg.MXID = eventID
+		}
+	}
+	for _, react := range out.DBReactions {
+		if eventID, ok := real[react.MXID]; ok {
+			react.MXID = eventID
+		}
+	}
+	for _, msg := range out.Disappear {
+		if eventID, ok := real[msg.EventID]; ok {
+			msg.EventID = eventID
+		}
+	}
 }

@@ -60,6 +60,9 @@ type Crypto interface {
 }
 
 type Connector struct {
+	// Telemat: the homeserver batch sends through telemat-server's batch_send module, not Beeper's API.
+	telematBatchSend bool
+
 	AS           *appservice.AppService
 	Bot          *appservice.IntentAPI
 	StateStore   *sqlstatestore.SQLStateStore
@@ -404,6 +407,15 @@ func (br *Connector) ensureConnection(ctx context.Context) error {
 		} else {
 			br.SpecVersions = versions
 			*br.AS.SpecVersions = *versions
+			// Telemat: Synapse with telemat-server's batch_send module batch sends like Beeper's homeserver.
+			if !br.SpecVersions.Supports(mautrix.BeeperFeatureBatchSending) && br.supportsTelematBatchSend(ctx) {
+				br.telematBatchSend = true
+				if br.SpecVersions.UnstableFeatures == nil {
+					br.SpecVersions.UnstableFeatures = make(map[string]bool)
+				}
+				br.SpecVersions.UnstableFeatures[mautrix.BeeperFeatureBatchSending.UnstableFlag] = true
+				br.Log.Info().Msg("Homeserver batch sends with telemat-server's batch_send module")
+			}
 			br.Capabilities.AutoJoinInvites = br.SpecVersions.Supports(mautrix.BeeperFeatureAutojoinInvites)
 			br.Capabilities.BatchSending = br.SpecVersions.Supports(mautrix.BeeperFeatureBatchSending)
 			br.Capabilities.ArbitraryMemberChange = br.SpecVersions.Supports(mautrix.BeeperFeatureArbitraryMemberChange)
@@ -803,7 +815,23 @@ func (br *Connector) BatchSend(ctx context.Context, roomID id.RoomID, req *mautr
 			}
 		}
 	}
+	if br.telematBatchSend {
+		var resp *mautrix.RespBeeperBatchSend
+		url := br.Bot.BuildURLWithQuery(mautrix.BaseURLPath{"_synapse", "client", "telemat", "batch_send"}, map[string]string{"room_id": roomID.String()})
+		_, err := br.Bot.MakeRequest(ctx, http.MethodPost, url, req, &resp)
+		return resp, err
+	}
 	return br.Bot.BeeperBatchSend(ctx, roomID, req)
+}
+
+// supportsTelematBatchSend tells whether telemat-server's batch_send module answers on the homeserver.
+func (br *Connector) supportsTelematBatchSend(ctx context.Context) bool {
+	var resp struct {
+		Supported bool `json:"supported"`
+	}
+	url := br.Bot.BuildURL(mautrix.BaseURLPath{"_synapse", "client", "telemat", "batch_send"})
+	_, err := br.Bot.MakeRequest(ctx, http.MethodGet, url, nil, &resp)
+	return err == nil && resp.Supported
 }
 
 func (br *Connector) GenerateDeterministicEventID(roomID id.RoomID, _ networkid.PortalKey, messageID networkid.MessageID, partID networkid.PartID) id.EventID {
