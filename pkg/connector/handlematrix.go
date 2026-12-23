@@ -312,6 +312,17 @@ func (tc *TelegramClient) transferMediaToTelegram(ctx context.Context, content *
 			}
 			defer os.Remove(uploadFilename)
 			info.MimeType = "video/webm"
+		} else if roundMessage && info.MimeType == "video/webm" && ffmpeg.Supported() {
+			// Firefox can only record WebM, which Telegram doesn't play as a video message.
+			uploadFilename, err = ffmpeg.ConvertPath(ctx, uploadFilename, ".mp4", []string{"-f", "webm"}, []string{
+				"-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", "-f", "mp4",
+			}, false)
+			if err != nil {
+				return fmt.Errorf("%w: failed to convert video message to mp4: %w", bridgev2.ErrMediaConvertFailed, err)
+			}
+			defer os.Remove(uploadFilename)
+			filename = strings.TrimSuffix(filename, ".webm") + ".mp4"
+			info.MimeType = "video/mp4"
 		} else if cfg, _, err := image.DecodeConfig(f); err != nil {
 			forceDocument = true
 		} else if fileInfo, err := f.Stat(); err != nil {
