@@ -70,7 +70,17 @@ func (tc *TelegramClient) bufferAlbumMessage(ctx context.Context, portalKey netw
 	}
 
 	tc.albumsLock.Lock()
+	// The updates manager can hand over the same message twice, mostly outside channels.
+	// Single messages are deduplicated by their ID when they're bridged, but here a repeat would become another photo.
+	if _, handled := tc.recentMessageRooms.Get(ids.GetMessageIDFromMessage(msg)); handled {
+		tc.albumsLock.Unlock()
+		return true, nil
+	}
 	pending, ok := tc.pendingAlbums[portalKey]
+	if ok && slices.ContainsFunc(pending.msgs, func(other *tg.Message) bool { return other.ID == msg.ID }) {
+		tc.albumsLock.Unlock()
+		return true, nil
+	}
 	if !ok {
 		pending = &pendingAlbum{
 			ctx:       context.WithoutCancel(ctx),
@@ -107,6 +117,9 @@ func (tc *TelegramClient) flushPendingAlbum(portalKey networkid.PortalKey, keepG
 	}
 	delete(tc.pendingAlbums, portalKey)
 	pending.timer.Stop()
+	for _, msg := range pending.msgs {
+		tc.recentMessageRooms.Push(ids.GetMessageIDFromMessage(msg), portalKey)
+	}
 	tc.albumsLock.Unlock()
 
 	slices.SortFunc(pending.msgs, func(a, b *tg.Message) int { return a.ID - b.ID })
@@ -114,9 +127,6 @@ func (tc *TelegramClient) flushPendingAlbum(portalKey networkid.PortalKey, keepG
 		return tc.queueNewMessage(pending.ctx, portalKey, pending.sender, pending.msgs[0])
 	}
 	first := pending.msgs[0]
-	for _, msg := range pending.msgs {
-		tc.recentMessageRooms.Push(ids.GetMessageIDFromMessage(msg), portalKey)
-	}
 	res := tc.main.Bridge.QueueRemoteEvent(tc.userLogin, &simplevent.Message[[]*tg.Message]{
 		EventMeta: simplevent.EventMeta{
 			Type: bridgev2.RemoteEventMessage,
