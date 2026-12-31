@@ -1251,6 +1251,53 @@ func (portal *Portal) parseInputTransactionID(origSender *OrigSender, evt *event
 	return networkid.RawTransactionID(strings.TrimPrefix(evt.ID.String(), database.NetworkTxnMXIDPrefix))
 }
 
+const (
+	// Matrix messages older than this are checked for being a copy of one from the remote network.
+	resendCheckAge = 5 * time.Minute
+	// Matrix messages older than this aren't sent: the user is told, and can send them again.
+	maxMatrixMessageAge = 24 * time.Hour
+)
+
+// checkNotResent makes sure that a message the bridge itself brought from the remote network is never sent there again,
+// even if its event reaches the bridge without the double puppeting mark (e.g. history imported by the homeserver).
+func (portal *Portal) checkNotResent(ctx context.Context, sender *UserLogin, evt *event.Event) error {
+	existing, err := portal.Bridge.DB.Message.GetPartByMXID(ctx, evt.ID)
+	if err != nil {
+		return fmt.Errorf("%w: failed to check if message exists: %w", ErrDatabaseError, err)
+	} else if existing != nil {
+		return ErrAlreadyBridged
+	}
+	ts := time.UnixMilli(evt.Timestamp)
+	age := time.Since(ts)
+	if age < resendCheckAge {
+		return nil
+	}
+	// The history being imported is saved right after its events were sent.
+	for attempt := 0; ; attempt++ {
+		around, err := portal.Bridge.DB.Message.GetMessagesBetweenTimeQuery(ctx, portal.PortalKey, ts.Add(-time.Millisecond), ts.Add(time.Millisecond))
+		if err != nil {
+			return fmt.Errorf("%w: failed to check for copies: %w", ErrDatabaseError, err)
+		}
+		for _, msg := range around {
+			if msg.MXID == evt.ID || (msg.Timestamp.UnixMilli() == evt.Timestamp && sender.Client.IsThisUser(ctx, msg.SenderID)) {
+				return ErrAlreadyBridged
+			}
+		}
+		if attempt > 0 {
+			break
+		}
+		select {
+		case <-time.After(5 * time.Second):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if age > maxMatrixMessageAge {
+		return ErrMessageTooOld
+	}
+	return nil
+}
+
 func (portal *Portal) handleMatrixMessage(ctx context.Context, sender *UserLogin, origSender *OrigSender, evt *event.Event) EventHandlingResult {
 	log := zerolog.Ctx(ctx)
 	var relatesTo *event.RelatesTo
@@ -1288,7 +1335,11 @@ func (portal *Portal) handleMatrixMessage(ctx context.Context, sender *UserLogin
 		}
 		return portal.handleMatrixEdit(ctx, sender, origSender, evt, msgContent, caps)
 	}
-	var err error
+	err := portal.checkNotResent(ctx, sender, evt)
+	if err != nil {
+		log.Warn().Err(err).Time("event_ts", time.UnixMilli(evt.Timestamp)).Msg("Not sending a message to the remote network")
+		return EventHandlingResultIgnored.WithMSSError(err)
+	}
 	if origSender != nil {
 		if msgContent == nil {
 			log.Debug().Msg("Ignoring poll event from relayed user")
