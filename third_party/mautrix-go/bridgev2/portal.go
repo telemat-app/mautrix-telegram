@@ -4533,6 +4533,11 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 		wg.Wait()
 		log.Debug().Msg("Finished deleting child portals")
 	}
+	var users []*User
+	isKept := portal.RoomType != database.RoomTypeSpace && portal.MXID != "" && portal.Bridge.Config.KeepDeletedChats
+	if isKept {
+		users = portal.getMatrixUsers(ctx, source)
+	}
 	err := portal.Delete(ctx)
 	if err != nil {
 		log.Err(err).Msg("Failed to delete portal from database")
@@ -4540,6 +4545,15 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 	}
 	// The event context has likely been canceled by delete, so use a background context for the delete call
 	noCancelCtx := log.WithContext(portal.Bridge.BackgroundCtx)
+	if isKept {
+		err = portal.keepDeletedRoom(noCancelCtx, users, evt)
+		if err != nil {
+			log.Err(err).Msg("Failed to keep room after remote chat delete event")
+			return EventHandlingResultFailed.WithError(err)
+		}
+		log.Info().Msg("Kept room after remote chat delete event")
+		return EventHandlingResultSuccess
+	}
 	err = portal.Bridge.Bot.DeleteRoom(noCancelCtx, portal.MXID, false)
 	if err != nil {
 		log.Err(err).Msg("Failed to delete Matrix room")
@@ -4548,6 +4562,77 @@ func (portal *Portal) handleRemoteChatDelete(ctx context.Context, source *UserLo
 		log.Info().Msg("Deleted room after remote chat delete event")
 		return EventHandlingResultSuccess
 	}
+}
+
+// getMatrixUsers returns the Matrix users who have the chat through their logins.
+func (portal *Portal) getMatrixUsers(ctx context.Context, source *UserLogin) []*User {
+	users := []*User{source.User}
+	if portal.Receiver != "" {
+		return users
+	}
+	logins, err := portal.Bridge.GetUserLoginsInPortal(ctx, portal.PortalKey)
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to get logins in deleted portal")
+	}
+	for _, login := range logins {
+		if !slices.Contains(users, login.User) {
+			users = append(users, login.User)
+		}
+	}
+	return users
+}
+
+// keepDeletedRoom leaves the Matrix room of a chat that was deleted on the remote network as it is, instead of deleting
+// it too: it's archived, and nobody can write in it anymore. The portal must be deleted already.
+func (portal *Portal) keepDeletedRoom(ctx context.Context, users []*User, evt RemoteChatDelete) error {
+	log := zerolog.Ctx(ctx)
+	network := portal.Bridge.Network.GetName().DisplayName
+	text := fmt.Sprintf("This chat was deleted on %s. It's kept in your archived chats until you leave it here.", network)
+	if evt.DeleteOnlyForMe() {
+		text = fmt.Sprintf("You deleted or left this chat on %s. It's kept in your archived chats until you leave it here.", network)
+	}
+	for _, user := range users {
+		dp := user.DoublePuppet(ctx)
+		if dp == nil {
+			continue
+		}
+		err := dp.TagRoom(ctx, portal.MXID, event.RoomTagLowPriority, true)
+		if err != nil {
+			log.Err(err).Stringer("user_mxid", user.MXID).Msg("Failed to archive room of deleted chat")
+		}
+	}
+	resp, err := portal.Bridge.Bot.SendMessage(ctx, portal.MXID, event.EventMessage, &event.Content{
+		Parsed: &event.MessageEventContent{MsgType: event.MsgNotice, Body: text},
+		Raw:    map[string]any{"app.telemat.deleted_chat": map[string]any{"only_for_me": evt.DeleteOnlyForMe()}},
+	}, nil)
+	if err != nil {
+		log.Err(err).Msg("Failed to send notice about deleted chat")
+	} else {
+		for _, user := range users {
+			if dp := user.DoublePuppet(ctx); dp != nil {
+				if err = dp.MarkRead(ctx, portal.MXID, resp.EventID, time.Now()); err != nil {
+					log.Err(err).Msg("Failed to mark notice about deleted chat as read")
+				}
+			}
+		}
+	}
+	levels, err := portal.Bridge.Matrix.GetPowerLevels(ctx, portal.MXID)
+	if err != nil {
+		return fmt.Errorf("failed to get power levels: %w", err)
+	}
+	botLevel := levels.GetUserLevel(portal.Bridge.Bot.GetMXID())
+	levels.EventsDefault = botLevel
+	// Levels of single event types would still allow those.
+	for evtType, level := range levels.Events {
+		if level < botLevel {
+			levels.Events[evtType] = botLevel
+		}
+	}
+	_, err = portal.Bridge.Bot.SendState(ctx, portal.MXID, event.StatePowerLevels, "", &event.Content{Parsed: levels}, time.Time{})
+	if err != nil {
+		return fmt.Errorf("failed to close room: %w", err)
+	}
+	return nil
 }
 
 func (portal *Portal) HandleRemoteBackfill(ctx context.Context, source *UserLogin, backfill RemoteBackfill) EventHandlingResult {

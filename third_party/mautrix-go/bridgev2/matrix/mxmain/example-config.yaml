@@ -78,6 +78,9 @@ bridge:
     # Should the bridge use Beeper's view-limited media spec for handling view-once and time-limited media?
     view_limited_media: false
 
+    # Should chats that are deleted on the remote network stay on Matrix, archived and closed for new messages?
+    # If false, their rooms are deleted too.
+    keep_deleted_chats: true
     # What should be done to portal rooms when a user logs out or is logged out?
     # Permitted values:
     #   nothing - Do nothing, let the user stay in the portals
