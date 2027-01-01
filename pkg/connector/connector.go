@@ -47,6 +47,7 @@ func (tc *TelegramConnector) Init(bridge *bridgev2.Bridge) {
 
 func (tc *TelegramConnector) Start(ctx context.Context) error {
 	tc.registerProfilePhotoRoutes()
+	tc.registerBirthdayRoutes()
 	return tc.Store.Upgrade(ctx)
 }
 
