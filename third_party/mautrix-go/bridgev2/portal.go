@@ -5564,7 +5564,8 @@ func (portal *Portal) updateUserLocalInfo(ctx context.Context, info *UserLocalPo
 	if info.MutedUntil != nil {
 		mutedUntil := normalizeMutedUntil(*info.MutedUntil)
 		known := !prev.MutedUntil.IsZero()
-		if !known || !normalizeMutedUntil(prev.MutedUntil).Equal(mutedUntil) || didJustCreate {
+		// The previous one as it was stored: a mute that ran out since is still there on Matrix.
+		if !known || !prev.MutedUntil.Equal(mutedUntil) || didJustCreate {
 			var err error
 			// A mute that wasn't known yet is applied too: the remote network may only send it after the room is
 			// created, e.g. WhatsApp's app state arriving after the history sync that created the rooms.

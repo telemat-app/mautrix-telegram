@@ -643,6 +643,7 @@ func (tc *TelegramClient) Connect(ctx context.Context) {
 	tc.clientInitialized.Clear()
 	go tc.runInBackground(ctx)
 	go tc.syncMatrixSettings(ctx)
+	go tc.liftExpiredMutes(ctx)
 }
 
 func (tc *TelegramClient) runInBackground(ctx context.Context) {
@@ -659,7 +660,7 @@ func (tc *TelegramClient) runInBackground(ctx context.Context) {
 		}
 		tc.clientInitialized.Set()
 		if !tc.metadata.IsBot {
-			go tc.resyncReadState(log.WithContext(tc.clientCtx))
+			go tc.resyncDialogState(log.WithContext(tc.clientCtx))
 		}
 		if tc.reactionCapsStale.CompareAndSwap(true, false) {
 			go tc.resendCapabilities(ctx)

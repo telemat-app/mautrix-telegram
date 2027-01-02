@@ -824,6 +824,11 @@ func (as *ASIntent) MuteRoom(ctx context.Context, roomID id.RoomID, until time.T
 	if mutedUntil == 0 {
 		err := as.Matrix().DeletePushRule(ctx, "global", pushrules.RoomRule, string(roomID))
 		// If the push rule doesn't exist, everything is fine
+		if err != nil && !errors.Is(err, mautrix.MNotFound) {
+			return err
+		}
+		// What clients mute with, which would keep the room muted.
+		err = as.Matrix().DeletePushRule(ctx, "global", pushrules.OverrideRule, string(roomID))
 		if errors.Is(err, mautrix.MNotFound) {
 			err = nil
 		}

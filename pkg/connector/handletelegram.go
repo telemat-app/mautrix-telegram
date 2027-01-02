@@ -1718,10 +1718,13 @@ func (tc *TelegramClient) onNotifySettings(ctx context.Context, e tg.Entities, u
 		return tc.queueMutedUntil(tc.makePortalKeyFromPeer(typedPeer.Peer, typedPeer.TopMsgID), mutedUntil)
 	case *tg.NotifyUsers:
 		tc.setNotifyDefaults(&tg.InputNotifyUsers{}, update.NotifySettings)
+		go tc.resyncDialogState(tc.userLogin.Log.WithContext(tc.clientCtx))
 	case *tg.NotifyChats:
 		tc.setNotifyDefaults(&tg.InputNotifyChats{}, update.NotifySettings)
+		go tc.resyncDialogState(tc.userLogin.Log.WithContext(tc.clientCtx))
 	case *tg.NotifyBroadcasts:
 		tc.setNotifyDefaults(&tg.InputNotifyBroadcasts{}, update.NotifySettings)
+		go tc.resyncDialogState(tc.userLogin.Log.WithContext(tc.clientCtx))
 	default:
 		zerolog.Ctx(ctx).Debug().
 			Type("peer_type", update.Peer).

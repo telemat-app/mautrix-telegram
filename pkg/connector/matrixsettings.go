@@ -20,11 +20,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
+	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/matrix"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
@@ -239,7 +241,9 @@ func (tc *TelegramClient) applyMatrixMute(ctx context.Context, roomID id.RoomID,
 		return
 	}
 	content := &event.BeeperMuteEventContent{}
+	mutedUntil := bridgev2.Unmuted
 	if muted {
+		mutedUntil = time.Unix(math.MaxInt32, 0)
 		content.MutedUntil = -1
 	}
 	err = tc.HandleMute(log.WithContext(ctx), &bridgev2.MatrixMute{
@@ -250,7 +254,46 @@ func (tc *TelegramClient) applyMatrixMute(ctx context.Context, roomID id.RoomID,
 	})
 	if err != nil {
 		log.Err(err).Msg("Failed to apply Matrix mute to Telegram")
-	} else {
-		log.Debug().Msg("Applied Matrix mute to Telegram")
+		return
+	}
+	log.Debug().Msg("Applied Matrix mute to Telegram")
+	// Telegram doesn't send back what this session changed, and without knowing it the next change from either side
+	// would look like the state that's already there.
+	if userPortal == nil {
+		userPortal = database.UserPortalFor(tc.userLogin.UserLogin, portal.PortalKey)
+	}
+	update := userPortal.CopyWithoutValues()
+	update.MutedUntil = mutedUntil
+	if err = tc.main.Bridge.DB.UserPortal.Put(ctx, update); err != nil {
+		log.Err(err).Msg("Failed to save the mute state")
+	}
+}
+
+// liftExpiredMutes unmutes rooms whose mute on Telegram had an end that passed, as Telegram doesn't tell about it and
+// a push rule has no end.
+func (tc *TelegramClient) liftExpiredMutes(ctx context.Context) {
+	if tc.metadata.IsBot {
+		return
+	}
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return
+		}
+		userPortals, err := tc.main.Bridge.DB.UserPortal.GetAllForLogin(ctx, tc.userLogin.UserLogin)
+		if err != nil {
+			zerolog.Ctx(ctx).Err(err).Msg("Failed to get mutes to check which ran out")
+			continue
+		}
+		for _, userPortal := range userPortals {
+			if userPortal.MutedUntil.After(bridgev2.Unmuted) && userPortal.MutedUntil.Before(time.Now()) {
+				if err = tc.queueMutedUntil(userPortal.Portal, &bridgev2.Unmuted); err != nil {
+					zerolog.Ctx(ctx).Err(err).Str("portal_id", string(userPortal.Portal.ID)).Msg("Failed to lift a mute that ran out")
+				}
+			}
+		}
 	}
 }
