@@ -6148,7 +6148,6 @@ func (portal *Portal) createMatrixRoomInLoop(ctx context.Context, source *UserLo
 			go portal.createParentAndAddToSpace(withoutCancelCtx, source, parent)
 		}
 	}
-	portal.updateUserLocalInfo(ctx, info.UserLocal, source, true)
 	if !autoJoinInvites {
 		if info.Members == nil {
 			dp := source.User.DoublePuppet(ctx)
@@ -6165,6 +6164,8 @@ func (portal *Portal) createMatrixRoomInLoop(ctx context.Context, source *UserLo
 			}
 		}
 	}
+	// Once the user is in the room: homeservers don't take tags (archived, pinned) for a room one isn't in.
+	portal.updateUserLocalInfo(ctx, info.UserLocal, source, true)
 	portal.addToUserSpaces(ctx)
 	if info.CanBackfill &&
 		portal.Bridge.Config.Backfill.Enabled &&

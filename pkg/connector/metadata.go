@@ -144,6 +144,7 @@ type UserLoginMetadata struct {
 	DialogSyncOffsetDate int                `json:"dialog_sync_offset_date,omitempty"`
 	// DialogSyncCreateLimit is the create_limit of the last finished sync, for a raised one to bring the chats it left out.
 	DialogSyncCreateLimit int `json:"dialog_sync_create_limit,omitempty"`
+	DialogSyncVersion     int `json:"dialog_sync_version,omitempty"`
 
 	PinnedDialogs []networkid.PortalID `json:"pinned_dialogs,omitempty"`
 

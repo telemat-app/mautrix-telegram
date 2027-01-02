@@ -35,8 +35,12 @@ import (
 	"go.mau.fi/mautrix-telegram/pkg/gotd/tgerr"
 )
 
-// How long to wait for a chat to be created, with its messages, before the next one.
-const maxCreateWait = 5 * time.Minute
+// Raised when chats synced before have to be synced once more:
+// 2: messages and archived marks that got lost when all chats were created at once.
+const dialogSyncVersion = 2
+
+// How long to wait for a chat to be synced, with its messages, before the next one.
+const maxSyncWait = 2 * time.Minute
 
 type peerfulDialog interface {
 	GetPeer() tg.PeerClass
@@ -67,6 +71,10 @@ func (tc *TelegramClient) syncChats(ctx context.Context, takeoutID int64, onLogi
 	}
 	defer tc.syncChatsLock.Unlock()
 
+	if tc.metadata.DialogSyncComplete && tc.metadata.DialogSyncVersion < dialogSyncVersion {
+		log.Info().Int("synced_by", tc.metadata.DialogSyncVersion).Msg("The last sync left things out, syncing again")
+		restart = true
+	}
 	if tc.metadata.DialogSyncComplete && isLimitRaised(tc.metadata.DialogSyncCreateLimit, tc.main.Config.Sync.CreateLimit) {
 		log.Info().
 			Int("synced_with", tc.metadata.DialogSyncCreateLimit).
@@ -174,6 +182,7 @@ func (tc *TelegramClient) syncChats(ctx context.Context, takeoutID int64, onLogi
 	if isFullSync {
 		tc.metadata.DialogSyncComplete = true
 		tc.metadata.DialogSyncCreateLimit = tc.main.Config.Sync.CreateLimit
+		tc.metadata.DialogSyncVersion = dialogSyncVersion
 		tc.metadata.DialogSyncCursor = ""
 		tc.metadata.DialogSyncCount = 0
 		tc.metadata.DialogSyncOffsetID = 0
@@ -506,8 +515,7 @@ func (tc *TelegramClient) syncNormalDialog(
 	}
 	tc.fillUserLocalMeta(ctx, chatInfo, dialog, notifyScopeForPeer(dialog.Peer, broadcast))
 
-	isNew := portal.MXID == ""
-	created := make(chan struct{})
+	synced := make(chan struct{})
 	var closeOnce sync.Once
 	res := tc.main.Bridge.QueueRemoteEvent(tc.userLogin, &simplevent.ChatResync{
 		ChatInfo: chatInfo,
@@ -518,7 +526,7 @@ func (tc *TelegramClient) syncNormalDialog(
 			},
 			PortalKey:      portalKey,
 			CreatePortal:   true,
-			PostHandleFunc: func(context.Context, *bridgev2.Portal) { closeOnce.Do(func() { close(created) }) },
+			PostHandleFunc: func(context.Context, *bridgev2.Portal) { closeOnce.Do(func() { close(synced) }) },
 		},
 		CheckNeedsBackfillFunc: func(ctx context.Context, latestMessage *database.Message) (bool, error) {
 			if latestMessage == nil {
@@ -544,13 +552,13 @@ func (tc *TelegramClient) syncNormalDialog(
 	if err = resultToError(res); err != nil {
 		return err
 	}
-	if isNew {
-		// One chat at a time: hundreds at once are more than a homeserver can take, whose answers then come too late
-		// and are asked for again.
+	// One chat at a time: hundreds at once, with their messages, are more than a homeserver can take, whose answers then
+	// come too late and are asked for again.
+	if res.Queued {
 		select {
-		case <-created:
-		case <-time.After(maxCreateWait):
-			log.Warn().Msg("Creating the chat is taking long, going on with the next")
+		case <-synced:
+		case <-time.After(maxSyncWait):
+			log.Warn().Msg("Syncing the chat is taking long, going on with the next")
 		case <-ctx.Done():
 			return ctx.Err()
 		}
