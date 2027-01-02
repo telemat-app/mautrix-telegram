@@ -142,6 +142,8 @@ type UserLoginMetadata struct {
 	DialogSyncCount      int                `json:"dialog_sync_count,omitempty"`
 	DialogSyncOffsetID   int                `json:"dialog_sync_offset_id,omitempty"`
 	DialogSyncOffsetDate int                `json:"dialog_sync_offset_date,omitempty"`
+	// DialogSyncCreateLimit is the create_limit of the last finished sync, for a raised one to bring the chats it left out.
+	DialogSyncCreateLimit int `json:"dialog_sync_create_limit,omitempty"`
 
 	PinnedDialogs []networkid.PortalID `json:"pinned_dialogs,omitempty"`
 
@@ -156,6 +158,7 @@ func (u *UserLoginMetadata) ResetOnLogout() {
 	u.DialogSyncCount = 0
 	u.DialogSyncOffsetID = 0
 	u.DialogSyncOffsetDate = 0
+	u.DialogSyncCreateLimit = 0
 	u.PushEncryptionKey = nil
 }
 

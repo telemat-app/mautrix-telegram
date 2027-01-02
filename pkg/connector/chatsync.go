@@ -62,6 +62,13 @@ func (tc *TelegramClient) syncChats(ctx context.Context, takeoutID int64, onLogi
 	}
 	defer tc.syncChatsLock.Unlock()
 
+	if tc.metadata.DialogSyncComplete && isLimitRaised(tc.metadata.DialogSyncCreateLimit, tc.main.Config.Sync.CreateLimit) {
+		log.Info().
+			Int("synced_with", tc.metadata.DialogSyncCreateLimit).
+			Int("create_limit", tc.main.Config.Sync.CreateLimit).
+			Msg("More chats may be created than in the last sync, syncing again")
+		restart = true
+	}
 	if restart {
 		tc.metadata.DialogSyncCount = 0
 		tc.metadata.DialogSyncComplete = false
@@ -161,6 +168,7 @@ func (tc *TelegramClient) syncChats(ctx context.Context, takeoutID int64, onLogi
 	// TODO fetch and sync block list too
 	if isFullSync {
 		tc.metadata.DialogSyncComplete = true
+		tc.metadata.DialogSyncCreateLimit = tc.main.Config.Sync.CreateLimit
 		tc.metadata.DialogSyncCursor = ""
 		tc.metadata.DialogSyncCount = 0
 		tc.metadata.DialogSyncOffsetID = 0
@@ -280,6 +288,11 @@ func getDialogOffset(dialogList []tg.DialogClass, messages []tg.MessageClass) (o
 		}
 	}
 	return 0, 0
+}
+
+// isLimitRaised tells whether more chats may be created than when they were synced; a negative limit is none.
+func isLimitRaised(before, now int) bool {
+	return before >= 0 && (now < 0 || now > before)
 }
 
 func subtractLimit(limit, count int) int {
