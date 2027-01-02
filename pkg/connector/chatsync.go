@@ -20,6 +20,8 @@ package connector
 import (
 	"context"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/bridgev2"
@@ -32,6 +34,9 @@ import (
 	"go.mau.fi/mautrix-telegram/pkg/gotd/tg"
 	"go.mau.fi/mautrix-telegram/pkg/gotd/tgerr"
 )
+
+// How long to wait for a chat to be created, with its messages, before the next one.
+const maxCreateWait = 5 * time.Minute
 
 type peerfulDialog interface {
 	GetPeer() tg.PeerClass
@@ -501,6 +506,9 @@ func (tc *TelegramClient) syncNormalDialog(
 	}
 	tc.fillUserLocalMeta(ctx, chatInfo, dialog, notifyScopeForPeer(dialog.Peer, broadcast))
 
+	isNew := portal.MXID == ""
+	created := make(chan struct{})
+	var closeOnce sync.Once
 	res := tc.main.Bridge.QueueRemoteEvent(tc.userLogin, &simplevent.ChatResync{
 		ChatInfo: chatInfo,
 		EventMeta: simplevent.EventMeta{
@@ -508,8 +516,9 @@ func (tc *TelegramClient) syncNormalDialog(
 			LogContext: func(c zerolog.Context) zerolog.Context {
 				return c.Str("update", "sync")
 			},
-			PortalKey:    portalKey,
-			CreatePortal: true,
+			PortalKey:      portalKey,
+			CreatePortal:   true,
+			PostHandleFunc: func(context.Context, *bridgev2.Portal) { closeOnce.Do(func() { close(created) }) },
 		},
 		CheckNeedsBackfillFunc: func(ctx context.Context, latestMessage *database.Message) (bool, error) {
 			if latestMessage == nil {
@@ -534,6 +543,17 @@ func (tc *TelegramClient) syncNormalDialog(
 	})
 	if err = resultToError(res); err != nil {
 		return err
+	}
+	if isNew {
+		// One chat at a time: hundreds at once are more than a homeserver can take, whose answers then come too late
+		// and are asked for again.
+		select {
+		case <-created:
+		case <-time.After(maxCreateWait):
+			log.Warn().Msg("Creating the chat is taking long, going on with the next")
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 
 	if peer, ok := dialog.Peer.(*tg.PeerChannel); ok && dialog.Pts > 0 {
