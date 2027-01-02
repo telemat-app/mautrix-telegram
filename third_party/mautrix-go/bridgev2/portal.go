@@ -1585,6 +1585,27 @@ func (evt *MatrixMessage) AddPendingToSave(message *database.Message, txnID netw
 	evt.Portal.outgoingMessagesLock.Unlock()
 }
 
+// FinishPending saves a message whose handler returned Pending: true and sends its status, or the status of its failure.
+//
+// Telemat: for messages that are sent together with later ones, so their IDs are only known after their handler ended.
+func (evt *MatrixMessage) FinishPending(ctx context.Context, resp *MatrixMessageResponse, err error) {
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Stringer("event_id", evt.Event.ID).Msg("Failed to send pending Matrix message")
+		evt.Portal.sendErrorStatus(ctx, evt.Event, err)
+		return
+	}
+	message := evt.fillDBMessage(resp.DB)
+	if evt.Portal.Bridge.Config.OutgoingMessageReID {
+		message.MXID = evt.Portal.Bridge.Matrix.GenerateDeterministicEventID(evt.Portal.MXID, evt.Portal.PortalKey, message.ID, message.PartID)
+	}
+	evt.Portal.Bridge.GetGhostByID(ctx, message.SenderID)
+	if err = evt.Portal.Bridge.DB.Message.Insert(ctx, message); err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to save message to database")
+	}
+	evt.Portal.sendSuccessStatus(ctx, evt.Event, resp.StreamOrder, message.MXID, resp.Disappear)
+	evt.Portal.scheduleOutgoingDisappearingMessage(ctx, message, evt.Portal.Disappear)
+}
+
 // RemovePending removes a transaction ID from the list of pending messages.
 // This should only be called if sending the message fails.
 func (evt *MatrixMessage) RemovePending(txnID networkid.TransactionID) {

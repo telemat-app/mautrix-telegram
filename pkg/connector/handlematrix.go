@@ -637,6 +637,17 @@ func (tc *TelegramClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2
 		case event.MsgImage, event.MsgFile, event.MsgAudio, event.MsgVideo:
 			var media tg.InputMediaClass
 			forceDocument, _ := msg.Event.Content.Raw["fi.mau.telegram.force_document"].(bool)
+			// Photos and videos sent together from Telemat, see outgoingalbums.go.
+			var slot albumSlot
+			if !forceDocument && viewLimitedTTL == 0 {
+				slot = tc.outgoingAlbums.take(msg.Portal.PortalKey, msg.Event)
+			}
+			inAlbum := false
+			defer func() {
+				if slot.isInAlbum() && !inAlbum {
+					tc.skipInAlbum(ctx, slot)
+				}
+			}()
 			media, err = tc.transferMediaToTelegram(ctx, msg.Content, false, false, forceDocument, isRoundMessage(msg.Event.Content.Raw))
 			if err != nil {
 				return nil, err
@@ -647,6 +658,18 @@ func (tc *TelegramClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2
 			}
 			if viewLimitedTTL > 0 {
 				media.(interface{ SetTTLSeconds(int) }).SetTTLSeconds(viewLimitedTTL)
+			}
+			if slot.isInAlbum() {
+				media, err = tc.finishUpload(ctx, peer, media)
+				if err != nil {
+					return nil, tc.humaniseSendError(err)
+				}
+				inAlbum = true
+				tc.addToAlbum(ctx, slot, albumItem{
+					msg: msg, peer: peer, replyTo: replyTo, contentURI: contentURI,
+					media: tg.InputSingleMedia{Media: media, RandomID: randomID, Message: message, Entities: entities},
+				})
+				return &bridgev2.MatrixMessageResponse{Pending: true}, nil
 			}
 			mediaReq := &tg.MessagesSendMediaRequest{
 				Peer:     peer,

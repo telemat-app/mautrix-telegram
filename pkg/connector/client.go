@@ -93,6 +93,7 @@ type TelegramClient struct {
 	metadata          *UserLoginMetadata
 	client            *telegram.Client
 	updatesManager    *updates.Manager
+	outgoingAlbums    outgoingAlbums
 	dispatcher        tg.UpdateDispatcher
 	clientCtx         context.Context
 	clientCancel      context.CancelFunc
